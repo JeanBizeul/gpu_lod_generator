@@ -1,1 +1,14 @@
+# Nix
+.envrc
+.direnv
+result
+
+# Python
+.ruff_cache
 .venv
+venv
+__pycache__
+*.egg-info
+
+# Assets
+/assets/
