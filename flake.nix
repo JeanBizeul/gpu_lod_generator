@@ -42,6 +42,7 @@
       in {
         default = pkgs.mkShell {
           packages = [
+            pkgs.f3d
             pyenv
             pkgs.cudaPackages.cuda_tileiras
             pkgs.cudaPackages.cuda_nvcc
