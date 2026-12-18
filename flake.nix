@@ -30,7 +30,27 @@
     in
     {
       devShells = forAllSystems (pkgs: let
-        pyenv = pkgs.python314.withPackages (ps: with ps; [
+        libcuda = "${pkgs.addDriverRunpath.driverLink}/lib/libcuda.so.1";
+
+        # nixpkgs makes cuTile load libcuda from /run/opengl-driver only, which
+        # does not exist on non-NixOS hosts such as Valar; try the loader's
+        # search path (LD_LIBRARY_PATH) first and keep the NixOS path as fallback.
+        python = pkgs.python314.override {
+          packageOverrides = _: super: {
+            cuda-tile = super.cuda-tile.overridePythonAttrs (old: {
+              postPatch = (old.postPatch or "") + ''
+                substituteInPlace src/cuda/tile/_load_libcuda.py --replace-fail \
+                  '    _dll = CDLL("${libcuda}")' \
+                  '    try:
+                        _dll = CDLL("libcuda.so.1")
+                    except OSError:
+                        _dll = CDLL("${libcuda}")'
+              '';
+            });
+          };
+        };
+
+        pyenv = python.withPackages (ps: with ps; [
           click
           numpy
           setuptools

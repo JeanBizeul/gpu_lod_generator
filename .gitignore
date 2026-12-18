@@ -12,3 +12,6 @@ __pycache__
 
 # Assets
 /assets/
+
+# HPC bootstrap (scripts/hpc-shell)
+/.hpc/
