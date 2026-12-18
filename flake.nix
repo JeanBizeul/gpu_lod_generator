@@ -31,7 +31,9 @@
     {
       devShells = forAllSystems (pkgs: let
         pyenv = pkgs.python314.withPackages (ps: with ps; [
+          click
           numpy
+          setuptools
           triton-cuda
           cuda-tile
           cupy
@@ -47,6 +49,14 @@
             pkgs.cudaPackages.cuda_tileiras
             pkgs.cudaPackages.cuda_nvcc
           ];
+
+          shellHook = ''
+            if [ ! -d venv ]; then
+              python -m venv --system-site-packages venv
+              venv/bin/pip install --no-deps --no-build-isolation -e .
+            fi
+            source venv/bin/activate
+          '';
         };
       });
     };

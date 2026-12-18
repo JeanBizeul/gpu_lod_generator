@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gpu-lod-generator"
+version = "0.1.0"
+description = "GPU-Accelerated Voxel-Based Mesh Simplification Using Spatial Tiling"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+  "click",
+  "cuda-tile",
+  "cupy",
+  "numpy",
+  "torch",
+  "triton",
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "ruff"]
+
+[project.scripts]
+gpu-lod-generator = "gpu_lod_generator.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
