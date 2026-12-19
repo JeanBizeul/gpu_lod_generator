@@ -13,6 +13,9 @@ venv
 __pycache__
 *.egg-info
 
+# Obj
+data/
+
 # Assets
 /assets/
 
