@@ -1,3 +1,6 @@
+# VsCode
+.vscode/
+
 # Nix
 .envrc
 .direnv
@@ -9,6 +12,9 @@ result
 venv
 __pycache__
 *.egg-info
+
+# Obj
+data/
 
 # Assets
 /assets/

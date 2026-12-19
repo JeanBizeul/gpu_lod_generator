@@ -1,10 +1,124 @@
+"""Command-line entry point: ``python -m gpu_lod_generator``."""
+
+import statistics
+from pathlib import Path
+
 import click
 
+from .preprocessing import GridMesh, PreprocessingPipeline
 
-@click.command()
+# src/gpu_lod_generator/__main__.py -> repository root is two levels up.
+DEFAULT_MESH = Path(__file__).resolve().parents[2] / "data" / "icosphere.obj"
+
+
+def run_checks(gm: GridMesh) -> list[tuple[str, bool]]:
+    """Check the guarantees that later stages rely on.
+
+    Args:
+        gm: Preprocessing result.
+
+    Returns:
+        List of ``(description, passed)``.
+    """
+    N = gm.grid_resolution
+    eps = 1e-3
+
+    vmin = gm.vertices_grid.min().item()
+    vmax = gm.vertices_grid.max().item()
+    largest_extent = max(
+        (gm.vertices_grid.max(dim=0).values - gm.vertices_grid.min(dim=0).values).tolist()
+    )
+
+    return [
+        ("vertices lie in [2, N-2] in grid space", vmin >= 2 - eps and vmax <= N - 2 + eps),
+        ("largest extent spans N-4 voxels", abs(largest_extent - (N - 4)) < 1e-2),
+        ("tri_min <= tri_max everywhere", bool((gm.tri_min <= gm.tri_max).all())),
+        (
+            "voxel border stays empty (indices in [1, N-2])",
+            int(gm.tri_min.min()) >= 1 and int(gm.tri_max.max()) <= N - 2,
+        ),
+        ("n_candidates >= 1 for every triangle", int(gm.n_candidates.min()) >= 1),
+    ]
+
+
+@click.group()
 @click.version_option(package_name="gpu-lod-generator")
 def main() -> None:
-    pass
+    """GPU mesh simplification (Triton / cuTile)."""
+
+
+@main.command()
+@click.option(
+    "--mesh",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    default=DEFAULT_MESH,
+    show_default=True,
+    help="Input mesh file.",
+)
+@click.option("--N", "grid_resolution", type=click.IntRange(min=5), default=128, show_default=True, help="Grid resolution.")
+@click.option("--block", type=int, default=256, show_default=True, help="Vertices per Triton program (power of two).")
+@click.option("--block-tri", type=int, default=128, show_default=True, help="Triangles per Triton program (power of two).")
+@click.option("--warmup", type=click.IntRange(min=0), default=1, show_default=True, help="Runs before measuring (Triton compilation).")
+@click.option("--repeats", type=click.IntRange(min=1), default=5, show_default=True, help="Measured runs (median is reported).")
+def preprocess(
+    mesh: Path,
+    grid_resolution: int,
+    block: int,
+    block_tri: int,
+    warmup: int,
+    repeats: int,
+) -> None:
+    """Run stage 1 (preprocessing) on a mesh, check it and print a report."""
+    try:
+        pipeline = PreprocessingPipeline(
+            N=grid_resolution,
+            block=block,
+            block_tri=block_tri,
+        )
+    except ValueError as error:
+        raise click.UsageError(str(error)) from error
+
+    for _ in range(warmup):
+        pipeline.run(str(mesh))
+
+    runs = [pipeline.run(str(mesh)) for _ in range(repeats)]
+    gm = runs[-1]
+
+    stats = gm.load_stats
+    click.echo(f"Mesh: {mesh}")
+    click.echo(
+        f"  raw: {stats['vertices_raw']} vertices, {stats['faces_raw']} faces"
+        f"  ->  clean: {stats['vertices_final']} vertices, {stats['faces_final']} faces"
+    )
+    click.echo(
+        f"  removed: {stats['vertices_merged_away']} merged vertices, "
+        f"{stats['degenerate_faces_removed']} degenerate faces, "
+        f"{stats['duplicate_faces_removed']} duplicate faces"
+    )
+
+    click.echo(f"\nGrid: N={gm.grid_resolution}, voxel_size={gm.voxel_size:.6g}")
+    click.echo(f"  origin = {[round(x, 6) for x in gm.origin.tolist()]}")
+
+    nc = gm.n_candidates
+    click.echo("\nCandidate voxels per triangle:")
+    click.echo(
+        f"  min={int(nc.min())}  median={int(nc.median())}  "
+        f"mean={nc.float().mean().item():.1f}  max={int(nc.max())}"
+    )
+
+    click.echo(f"\nTimings (median of {repeats} runs, ms):")
+    for name in gm.timings_ms:
+        median = statistics.median(r.timings_ms[name] for r in runs)
+        click.echo(f"  {name:<16}{median:10.3f}")
+
+    click.echo("\nChecks:")
+    checks = run_checks(gm)
+    for description, passed in checks:
+        status = click.style("OK", fg="green") if passed else click.style("FAIL", fg="red")
+        click.echo(f"  [{status}] {description}")
+
+    if not all(passed for _, passed in checks):
+        raise click.exceptions.Exit(1)
 
 
 if __name__ == "__main__":
