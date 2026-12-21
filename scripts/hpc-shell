@@ -15,32 +15,62 @@ nix_sha256=c4d1aed088f62aa729823cffa3269e880de6ce6102fecb8909f2821eedb2f2eb
 chroot_version=2.1.1
 chroot_sha256=e6daa6a036e00b939531e5c11e6dcd891140813a09964fd12a64112de500fc15
 
+# Progress on stderr: "checking for x... yes (3s)".
+begin() {
+    step_start=$SECONDS
+    printf '%s... ' "$1" >&2
+}
+end() { printf '%s (%ss)\n' "${1:-done}" "$((SECONDS - step_start))" >&2; }
+
 fetch() {
-    [[ -f $3 ]] && return
+    begin "checking for ${3#"$root/"}"
+    if [[ -f $3 ]]; then
+        end yes
+        return
+    fi
+    end no
+    echo "downloading $1" >&2
     curl -#fL --retry 3 -o "$3.part" "$1"
+    begin "checking sha256 of ${3##*/}"
     echo "$2  $3.part" | sha256sum -c --quiet
+    end ok
     mv "$3.part" "$3"
 }
 
 install_nix() {
-    [[ -L $store/var/nix/gcroots/hpc-nix ]] && return
+    begin "checking for nix $nix_version in ${store#"$root/"}"
+    if [[ -L $store/var/nix/gcroots/hpc-nix ]]; then
+        end yes
+        return
+    fi
+    end no
     if [[ -e $store ]]; then
+        begin "removing incomplete ${store#"$root/"}"
         chmod -R u+w "$store"
         rm -rf "$store"
+        end
     fi
     local tarball=$hpc/tmp/nix-$nix_version.tar.xz unpack=$hpc/tmp/nix-$nix_version nix cacert
     fetch "https://releases.nixos.org/nix/nix-$nix_version/nix-$nix_version-x86_64-linux.tar.xz" \
         "$nix_sha256" "$tarball"
     rm -rf "$unpack"
     mkdir -p "$unpack" "$store/store" "$store/var/nix/gcroots"
+    begin "unpacking ${tarball##*/}"
     tar -xJf "$tarball" -C "$unpack" --strip-components=1
+    end
+    begin "copying $(find "$unpack/store" -mindepth 1 -maxdepth 1 | wc -l) store paths to ${store#"$root/"}/store"
     cp -RP --preserve=mode,timestamps "$unpack/store/." "$store/store/"
+    end
     nix=$(sed -n 's/^nix="\(.*\)"$/\1/p' "$unpack/install")
     cacert=$(sed -n 's/^cacert="\(.*\)"$/\1/p' "$unpack/install")
+    begin "registering store paths"
     env -i "${vars[@]}" "$chroot" "$store" "$nix/bin/nix-store" --load-db <"$unpack/.reginfo"
+    end
     ln -sfn "$cacert" "$store/var/nix/gcroots/hpc-cacert"
     ln -sfn "$nix" "$store/var/nix/gcroots/hpc-nix"
+    begin "removing ${unpack#"$root/"} and the tarball"
     rm -rf "$unpack" "$tarball"
+    end
 }
 
 vars=(
@@ -73,7 +103,9 @@ done < <(compgen -e | grep -E '^(SLURM_.*|CUDA_VISIBLE_DEVICES)$' || true)
 
 mkdir -p "$hpc/tmp" "$driver"
 {
+    begin "waiting for the lock on ${hpc#"$root/"}/lock"
     flock 9
+    end acquired
     fetch "https://github.com/nix-community/nix-user-chroot/releases/download/$chroot_version/nix-user-chroot-bin-$chroot_version-x86_64-unknown-linux-musl" \
         "$chroot_sha256" "$chroot"
     chmod +x "$chroot"
@@ -83,31 +115,58 @@ mkdir -p "$hpc/tmp" "$driver"
 shopt -s nullglob
 drivers=(/usr/lib64/lib{cuda,nvidia-*}.so* /usr/lib/x86_64-linux-gnu/lib{cuda,nvidia-*}.so*)
 shopt -u nullglob
-((${#drivers[@]})) && ln -sf "${drivers[@]}" "$driver/"
+begin "checking for host NVIDIA driver libraries"
+if ((${#drivers[@]})); then
+    ln -sf "${drivers[@]}" "$driver/"
+    end "${#drivers[@]} linked into ${driver#"$root/"}"
+else
+    end "none on $(uname -n)"
+fi
 
 # Runs inside the chroot; rebuilds the dev shell only when the flake changed.
 cat >"$hpc/env.sh.$$" <<'EOF'
+begin() {
+    hpc_start=$SECONDS
+    printf '%s... ' "$1" >&2
+}
+end() { printf '%s (%ss)\n' "${1:-done}" "$((SECONDS - hpc_start))" >&2; }
+
+echo "inside the chroot, nix is $(command -v nix)" >&2
 cd "$HPC_ROOT" || exit 1
+begin "checking whether the dev shell matches flake.nix and flake.lock"
 hpc_sums=$(sha256sum flake.nix flake.lock)
-if [[ ! -L $HPC_DIR/devshell || $hpc_sums != "$(cat "$HPC_DIR/devshell.sums" 2>/dev/null)" ]]; then
+if [[ -L $HPC_DIR/devshell && $hpc_sums == "$(cat "$HPC_DIR/devshell.sums" 2>/dev/null)" ]]; then
+    end yes
+else
+    end no
+    echo "fetching nix-output-monitor from the locked nixpkgs (the first run downloads nixpkgs)" >&2
     # Plain locked nixpkgs, so it comes from cache.nixos.org.
-    hpc_nom=$(nix build --inputs-from . nixpkgs#nix-output-monitor \
+    hpc_nom=$(nix build -v -L --log-format raw --inputs-from . nixpkgs#nix-output-monitor \
         --out-link "$HPC_DIR/nom" --print-out-paths) || exit 1
+    echo "nom is $hpc_nom/bin/nom" >&2
+    echo "building the dev shell" >&2
     # The out-link is a GC root.
     nix build -vv --log-format internal-json --out-link "$HPC_DIR/devshell" \
         .#devShells.x86_64-linux.default 2>&1 | "$hpc_nom/bin/nom" --json
     ((PIPESTATUS[0] == 0)) || exit 1
     printf '%s\n' "$hpc_sums" >"$HPC_DIR/devshell.sums"
+    echo "dev shell is $(readlink "$HPC_DIR/devshell")" >&2
 fi
+begin "evaluating the dev shell environment"
 hpc_env=$(nix print-dev-env) || exit 1
+end
+echo "loading the environment (the shellHook creates venv/ on the first run)" >&2
 eval "$hpc_env"
-unset hpc_sums hpc_nom hpc_env
+echo "python is $(command -v python)" >&2
+unset hpc_sums hpc_nom hpc_env hpc_start
+unset -f begin end
 export LD_LIBRARY_PATH=$HPC_DRIVER_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
 EOF
 printf 'PS1=%q\nHISTFILE=%q\nsource %q\n' '[hpc \h \W]\$ ' "$hpc/bash_history" "$hpc/env.sh" >"$hpc/bashrc.$$"
 mv "$hpc/env.sh.$$" "$hpc/env.sh"
 mv "$hpc/bashrc.$$" "$hpc/bashrc"
 
+echo "entering the chroot ${store#"$root/"} with ${chroot#"$root/"}" >&2
 if (($#)); then
     exec env -i "${vars[@]}" "$chroot" "$store" /bin/bash --norc --noprofile -c 'source "$0" && exec "$@"' "$hpc/env.sh" "$@"
 fi
