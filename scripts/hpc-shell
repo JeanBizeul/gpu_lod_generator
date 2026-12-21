@@ -47,6 +47,8 @@ accept-flake-config = true
 sandbox = false
 connect-timeout = 15
 stalled-download-timeout = 60
+http2 = false
+download-buffer-size = 67108864
 use-sqlite-wal = false'
 
 chroot_env=(
