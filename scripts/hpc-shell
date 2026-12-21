@@ -192,16 +192,16 @@ else
     hpc_nom=$(nix build -v -L --log-format raw --inputs-from . nixpkgs#nix-output-monitor \
         --out-link "$hpc_gcroots/hpc-nom" --print-out-paths) || exit 1
     echo "nom is $hpc_nom/bin/nom" >&2
-    echo "building the dev shell" >&2
-    # GC roots inside the store, so they ship with the archive.
+    echo "building the dev shell: nix build -vv .#devShells.x86_64-linux.hpc" >&2
+    # GC roots inside the store travel with the archive.
     nix build -vv --log-format internal-json --out-link "$hpc_gcroots/hpc-devshell" \
-        .#devShells.x86_64-linux.default 2>&1 | "$hpc_nom/bin/nom" --json
+        .#devShells.x86_64-linux.hpc 2>&1 | "$hpc_nom/bin/nom" --json
     ((PIPESTATUS[0] == 0)) || exit 1
     echo "dev shell is $(readlink "$hpc_gcroots/hpc-devshell")" >&2
     hpc_built=1
 fi
-begin "evaluating the dev shell environment"
-hpc_env=$(nix print-dev-env) || exit 1
+begin "evaluating the dev shell environment (nix print-dev-env .#hpc)"
+hpc_env=$(nix print-dev-env .#hpc) || exit 1
 end
 if [[ -n $hpc_built ]]; then
     # After print-dev-env, so that its derivation is archived too.

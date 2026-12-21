@@ -61,10 +61,9 @@
           torch
           ruff
         ]);
-      in {
-        default = pkgs.mkShell {
+      in rec {
+        hpc = pkgs.mkShell {
           packages = [
-            pkgs.f3d
             pyenv
             pkgs.cudaPackages.cuda_tileiras
             pkgs.cudaPackages.cuda_nvcc
@@ -77,6 +76,12 @@
             fi
             source venv/bin/activate
           '';
+        };
+
+        # The mesh viewer pulls VTK, Qt and OpenUSD: not on the cluster.
+        default = pkgs.mkShell {
+          inputsFrom = [ hpc ];
+          packages = [ pkgs.f3d ];
         };
       });
     };
