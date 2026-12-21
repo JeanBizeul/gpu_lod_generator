@@ -1,120 +1,58 @@
 #!/usr/bin/env bash
-# Dev shell on Valar, without root. BeeGFS is slow on small files, so the Nix
-# store lives on node-local storage and .hpc/store.tar carries it between nodes.
+# Dev shell on Valar, without root: scripts/hpc-shell [CMD...]
 set -euo pipefail
 export PATH=/usr/bin:/bin
 unset LD_LIBRARY_PATH LD_PRELOAD SSL_CERT_FILE SSL_CERT_DIR CURL_CA_BUNDLE
 
-if [[ -n ${HPC_LOCAL_DIR:-} ]]; then
-    echo "already inside hpc-shell; start it from a plain login shell" >&2
-    exit 1
-fi
-
-root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-# Without .git, nix copies the whole directory to the store, .hpc included.
-if [[ ! -e $root/.git ]]; then
-    echo "$root is not a git checkout; clone the repository instead of copying it" >&2
-    exit 1
-fi
-hpc=$root/.hpc
-chroot=$hpc/nix-user-chroot
-archive=$hpc/store.tar
-driver=$hpc/driver/$(uname -n)
-gcroots=/nix/var/nix/gcroots
-# Outside .hpc, so that hpc-clean keeps them.
-downloads=${XDG_CACHE_HOME:-$HOME/.cache}/hpc-shell
-
-sums=$(cd "$root" && sha256sum flake.nix flake.lock)
-key=$(printf '%s\n%s\n' "$root" "$sums" | sha256sum | cut -c1-16)
-if [[ -n ${SLURM_JOB_ID:-} ]]; then
-    local_base=${HPC_LOCAL:-/tmp/${USER:-$(id -un)}/hpc-shell}
-else
-    local_base=${HPC_LOCAL:-/dev/shm/${USER:-$(id -un)}/hpc-shell}
-fi
-local_dir=$local_base/$key
-store=$local_dir/nix
-
 nix_version=2.36.0
 nix_sha256=c4d1aed088f62aa729823cffa3269e880de6ce6102fecb8909f2821eedb2f2eb
+nix_url=https://releases.nixos.org/nix/nix-$nix_version/nix-$nix_version-x86_64-linux.tar.xz
+
 chroot_version=2.1.1
 chroot_sha256=e6daa6a036e00b939531e5c11e6dcd891140813a09964fd12a64112de500fc15
+chroot_url=https://github.com/nix-community/nix-user-chroot/releases/download/$chroot_version/nix-user-chroot-bin-$chroot_version-x86_64-unknown-linux-musl
 
-begin() {
-    step_start=$SECONDS
-    printf '%s... ' "$1" >&2
-}
-end() { printf '%s (%ss)\n' "${1:-done}" "$((SECONDS - step_start))" >&2; }
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+user=${USER:-$(id -un)}
 
-fetch() {
-    begin "checking for ${3#"$root/"}"
-    if [[ -f $3 ]]; then
-        end yes
-        return
-    fi
-    end no
-    echo "downloading $1" >&2
-    curl -#fL --retry 3 -o "$3.part" "$1"
-    begin "checking sha256 of ${3##*/}"
-    echo "$2  $3.part" | sha256sum -c --quiet
-    end ok
-    mv "$3.part" "$3"
-}
+hpc=$root/.hpc
+archive=$hpc/store.tar
+archive_sums=$hpc/store.sums
+chroot=$hpc/nix-user-chroot
+driver_dir=$hpc/driver/$(uname -n)
 
-install_nix() {
-    local tarball=$downloads/nix-$nix_version.tar.xz unpack=$local_dir/tmp/nix-$nix_version nix cacert
-    fetch "https://releases.nixos.org/nix/nix-$nix_version/nix-$nix_version-x86_64-linux.tar.xz" \
-        "$nix_sha256" "$tarball"
-    mkdir -p "$unpack" "$store/store" "$store/var/nix/gcroots"
-    begin "unpacking ${tarball##*/}"
-    tar -xJf "$tarball" -C "$unpack" --strip-components=1
-    end
-    begin "copying $(find "$unpack/store" -mindepth 1 -maxdepth 1 | wc -l) store paths to $store/store"
-    cp -RP --preserve=mode,timestamps "$unpack/store/." "$store/store/"
-    end
-    nix=$(sed -n 's/^nix="\(.*\)"$/\1/p' "$unpack/install")
-    cacert=$(sed -n 's/^cacert="\(.*\)"$/\1/p' "$unpack/install")
-    begin "registering store paths (nix-store --load-db inside the chroot)"
-    env -i "${vars[@]}" "$chroot" "$store" "$nix/bin/nix-store" --load-db <"$unpack/.reginfo"
-    end
-    ln -sfn "$cacert" "$store/var/nix/gcroots/hpc-cacert"
-    ln -sfn "$nix" "$store/var/nix/gcroots/hpc-nix"
-    chmod -R u+w "$unpack"
-    rm -rf "$unpack"
-}
+downloads=${XDG_CACHE_HOME:-$HOME/.cache}/hpc-shell
+nix_tarball=$downloads/nix-$nix_version.tar.xz
+chroot_download=$downloads/nix-user-chroot-$chroot_version
 
-# Markers: "base" = nix is usable, "ready" = dev shell built for this flake.
-prepare_store() {
-    begin "checking for the node-local store $local_dir"
-    if [[ -e $local_dir/base ]]; then
-        end yes
-        return
-    fi
-    end no
-    if [[ -e $local_dir ]]; then
-        begin "removing incomplete $local_dir"
-        chmod -R u+w "$local_dir"
-        rm -rf "$local_dir"
-        end
-    fi
-    mkdir -p "$local_dir/tmp"
-    if [[ -f $archive ]]; then
-        begin "unpacking ${archive#"$root/"} ($(du -h "$archive" | cut -f1)) to $local_dir"
-        tar -xpf "$archive" -C "$local_dir"
-        end
-        # A stale archive still saves most of the downloads.
-        if [[ $(cat "$hpc/store.sums" 2>/dev/null) == "$sums" ]]; then
-            touch "$local_dir/ready"
-        fi
-    else
-        install_nix
-    fi
-    touch "$local_dir/base"
-}
+# RAM on the login node, disk in jobs (RAM would count against --mem).
+if [[ -n ${SLURM_JOB_ID:-} ]]; then
+    local_base=${HPC_LOCAL:-/tmp/$user/hpc-shell}
+else
+    local_base=${HPC_LOCAL:-/dev/shm/$user/hpc-shell}
+fi
 
-vars=(
+flake_sums=$(cd "$root" && sha256sum flake.nix flake.lock)
+store_key=$(printf '%s\n%s\n' "$root" "$flake_sums" | sha256sum | cut -c1-16)
+local_dir=$local_base/$store_key
+store=$local_dir/nix
+
+store_usable=$local_dir/base
+shell_built=$local_dir/ready
+
+gcroots=/nix/var/nix/gcroots
+
+nix_config='experimental-features = nix-command flakes
+accept-flake-config = true
+sandbox = false
+connect-timeout = 15
+stalled-download-timeout = 60
+use-sqlite-wal = false'
+
+chroot_env=(
     HOME="$HOME"
-    USER="${USER:-$(id -un)}"
-    LOGNAME="${LOGNAME:-$(id -un)}"
+    USER="$user"
+    LOGNAME="${LOGNAME:-$user}"
     TERM="${TERM:-dumb}"
     LANG=C.UTF-8
     PATH="$gcroots/hpc-nix/bin:/usr/bin:/bin"
@@ -125,106 +63,127 @@ vars=(
     XDG_DATA_HOME="$hpc/data"
     XDG_STATE_HOME="$hpc/state"
     TRITON_HOME="$hpc"
-    HPC_ROOT="$root"
-    HPC_DIR="$hpc"
-    HPC_LOCAL_DIR="$local_dir"
-    HPC_SUMS="$sums"
-    HPC_DRIVER_DIR="$driver"
     CUPY_CACHE_DIR="$hpc/cache/cupy"
     PYTHONNOUSERSITE=1
     NIX_SSL_CERT_FILE="$gcroots/hpc-cacert/etc/ssl/certs/ca-bundle.crt"
-    NIX_CONFIG='experimental-features = nix-command flakes
-accept-flake-config = true
-sandbox = false
-connect-timeout = 15
-stalled-download-timeout = 60
-use-sqlite-wal = false'
+    NIX_CONFIG="$nix_config"
+    HPC_ROOT="$root"
+    HPC_DIR="$hpc"
+    HPC_LOCAL_DIR="$local_dir"
+    HPC_FLAKE_SUMS="$flake_sums"
+    HPC_DRIVER_DIR="$driver_dir"
 )
-while IFS= read -r name; do
-    vars+=("$name=${!name}")
-done < <(compgen -e | grep -E '^(SLURM_.*|CUDA_VISIBLE_DEVICES)$' || true)
-
-mkdir -p "$hpc" "$driver" "$downloads" "$local_base"
-{
-    begin "waiting for the lock on $local_base/$key.lock"
-    flock 9
-    end acquired
-    fetch "https://github.com/nix-community/nix-user-chroot/releases/download/$chroot_version/nix-user-chroot-bin-$chroot_version-x86_64-unknown-linux-musl" \
-        "$chroot_sha256" "$downloads/nix-user-chroot-$chroot_version"
-    [[ -x $chroot ]] || install -m 755 "$downloads/nix-user-chroot-$chroot_version" "$chroot"
-    prepare_store
-} 9>"$local_base/$key.lock"
-
-shopt -s nullglob
-drivers=(/usr/lib64/lib{cuda,nvidia-*}.so* /usr/lib/x86_64-linux-gnu/lib{cuda,nvidia-*}.so*)
-shopt -u nullglob
-begin "checking for host NVIDIA driver libraries"
-if ((${#drivers[@]})); then
-    ln -sf "${drivers[@]}" "$driver/"
-    end "${#drivers[@]} linked into ${driver#"$root/"}"
-else
-    end "none on $(uname -n)"
-fi
-
-# Runs inside the chroot.
-cat >"$hpc/env.sh.$$" <<'EOF'
-begin() {
-    hpc_start=$SECONDS
-    printf '%s... ' "$1" >&2
-}
-end() { printf '%s (%ss)\n' "${1:-done}" "$((SECONDS - hpc_start))" >&2; }
-
-echo "inside the chroot, nix is $(command -v nix)" >&2
-cd "$HPC_ROOT" || exit 1
-hpc_gcroots=/nix/var/nix/gcroots
-hpc_built=
-begin "checking whether the store has the dev shell for flake.nix and flake.lock"
-if [[ -e $HPC_LOCAL_DIR/ready ]]; then
-    end yes
-else
-    end no
-    if [[ -n ${SLURM_JOB_ID:-} ]]; then
-        echo "error: .hpc/store.tar does not match the flake and compute nodes are offline;" >&2
-        echo "       run ./scripts/hpc-shell on the login node first" >&2
-        exit 1
+for name in $(compgen -e); do
+    if [[ $name == SLURM_* || $name == CUDA_VISIBLE_DEVICES ]]; then
+        chroot_env+=("$name=${!name}")
     fi
-    echo "fetching nix-output-monitor from the locked nixpkgs (the first run downloads nixpkgs)" >&2
-    hpc_nom=$(nix build -v -L --log-format raw --inputs-from . nixpkgs#nix-output-monitor \
-        --out-link "$hpc_gcroots/hpc-nom" --print-out-paths) || exit 1
-    echo "nom is $hpc_nom/bin/nom" >&2
-    echo "building the dev shell: nix build -vv .#devShells.x86_64-linux.hpc" >&2
-    # GC roots inside the store travel with the archive.
-    nix build -vv --log-format internal-json --out-link "$hpc_gcroots/hpc-devshell" \
-        .#devShells.x86_64-linux.hpc 2>&1 | "$hpc_nom/bin/nom" --json
-    ((PIPESTATUS[0] == 0)) || exit 1
-    echo "dev shell is $(readlink "$hpc_gcroots/hpc-devshell")" >&2
-    hpc_built=1
-fi
-begin "evaluating the dev shell environment (nix print-dev-env .#hpc)"
-hpc_env=$(nix print-dev-env .#hpc) || exit 1
-end
-if [[ -n $hpc_built ]]; then
-    # After print-dev-env, so that its derivation is archived too.
-    begin "packing $HPC_LOCAL_DIR/nix into .hpc/store.tar for the other nodes"
-    tar -cf "$HPC_DIR/store.tar.$$" -C "$HPC_LOCAL_DIR" nix || exit 1
-    mv "$HPC_DIR/store.tar.$$" "$HPC_DIR/store.tar"
-    printf '%s\n' "$HPC_SUMS" >"$HPC_DIR/store.sums"
-    touch "$HPC_LOCAL_DIR/ready"
-    end "done, $(du -h "$HPC_DIR/store.tar" | cut -f1)"
-fi
-echo "loading the environment (the shellHook creates venv/ on the first run)" >&2
-eval "$hpc_env"
-echo "python is $(command -v python)" >&2
-unset hpc_gcroots hpc_built hpc_nom hpc_env hpc_start
-unset -f begin end
-export LD_LIBRARY_PATH=$HPC_DRIVER_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
-EOF
-printf 'PS1=%q\nHISTFILE=%q\nsource %q\n' '[hpc \h \W]\$ ' "$hpc/bash_history" "$hpc/env.sh" >"$hpc/bashrc.$$"
-mv "$hpc/env.sh.$$" "$hpc/env.sh"
-mv "$hpc/bashrc.$$" "$hpc/bashrc"
+done
 
-echo "entering the chroot $store with ${chroot#"$root/"}" >&2
-if (($#)); then
-    exec env -i "${vars[@]}" "$chroot" "$store" /bin/bash --norc --noprofile -c 'source "$0" && exec "$@"' "$hpc/env.sh" "$@"
-fi
-exec env -i "${vars[@]}" "$chroot" "$store" /bin/bash --noprofile --rcfile "$hpc/bashrc" -i
+die() {
+    echo "hpc-shell: $*" >&2
+    exit 1
+}
+
+step() {
+    local message=$1 start=$SECONDS
+    shift
+    printf '%s... ' "$message" >&2
+    "$@"
+    printf 'done (%ss)\n' "$((SECONDS - start))" >&2
+}
+
+in_chroot() { env -i "${chroot_env[@]}" "$chroot" "$store" "$@"; }
+
+fetch() {
+    local name=$1 url=$2 sha256=$3 dest=$4
+    if [[ -f $dest ]]; then
+        return
+    fi
+    step "downloading $name" curl -fsSL --retry 3 -o "$dest.part" "$url"
+    echo "$sha256  $dest.part" | sha256sum -c --quiet
+    mv "$dest.part" "$dest"
+}
+
+check_preconditions() {
+    [[ -z ${HPC_LOCAL_DIR:-} ]] || die "already inside hpc-shell; start it from a plain login shell"
+    [[ -e $root/.git ]] || die "$root is not a git checkout; clone the repository instead of copying it"
+}
+
+install_chroot() {
+    fetch "nix-user-chroot $chroot_version" "$chroot_url" "$chroot_sha256" "$chroot_download"
+    [[ -x $chroot ]] || install -m 755 "$chroot_download" "$chroot"
+}
+
+install_nix() {
+    local unpacked=$local_dir/tmp/nix-$nix_version nix cacert
+
+    mkdir -p "$unpacked" "$store/store" "$store/var/nix/gcroots"
+    tar -xJf "$nix_tarball" -C "$unpacked" --strip-components=1
+    cp -RP --preserve=mode,timestamps "$unpacked/store/." "$store/store/"
+
+    nix=$(sed -n 's/^nix="\(.*\)"$/\1/p' "$unpacked/install")
+    cacert=$(sed -n 's/^cacert="\(.*\)"$/\1/p' "$unpacked/install")
+    in_chroot "$nix/bin/nix-store" --load-db <"$unpacked/.reginfo"
+    ln -sfn "$nix" "$store/var/nix/gcroots/hpc-nix"
+    ln -sfn "$cacert" "$store/var/nix/gcroots/hpc-cacert"
+
+    chmod -R u+w "$unpacked"
+    rm -rf "$unpacked"
+}
+
+unpack_archive() {
+    tar -xpf "$archive" -C "$local_dir"
+    if [[ $(cat "$archive_sums" 2>/dev/null) == "$flake_sums" ]]; then
+        touch "$shell_built"
+    fi
+}
+
+prepare_store() {
+    if [[ -e $store_usable ]]; then
+        return
+    fi
+    if [[ -e $local_dir ]]; then
+        chmod -R u+w "$local_dir"
+        rm -rf "$local_dir"
+    fi
+    mkdir -p "$local_dir/tmp"
+
+    if [[ -f $archive ]]; then
+        step "unpacking .hpc/store.tar ($(du -h "$archive" | cut -f1)) into $local_dir" unpack_archive
+    else
+        fetch "nix $nix_version" "$nix_url" "$nix_sha256" "$nix_tarball"
+        step "installing nix into $local_dir" install_nix
+    fi
+    touch "$store_usable"
+}
+
+link_host_drivers() {
+    local drivers
+    shopt -s nullglob
+    drivers=(/usr/lib64/lib{cuda,nvidia-*}.so* /usr/lib/x86_64-linux-gnu/lib{cuda,nvidia-*}.so*)
+    shopt -u nullglob
+    if ((${#drivers[@]})); then
+        ln -sf "${drivers[@]}" "$driver_dir/"
+    fi
+}
+
+enter_dev_shell() {
+    local env_script=$root/scripts/hpc-env.sh
+    if (($#)); then
+        in_chroot /bin/bash --norc --noprofile -c 'source "$0" && exec "$@"' "$env_script" "$@"
+    else
+        in_chroot /bin/bash --noprofile --rcfile "$env_script" -i
+    fi
+}
+
+check_preconditions
+mkdir -p "$hpc" "$driver_dir" "$downloads" "$local_base"
+
+(
+    flock 9
+    install_chroot
+    prepare_store
+) 9>"$local_dir.lock"
+
+link_host_drivers
+enter_dev_shell "$@"
