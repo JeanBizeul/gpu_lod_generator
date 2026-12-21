@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Removes what hpc-shell created: .hpc/ and venv/.
+set -euo pipefail
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+
+# The running shell lives in the store.
+if [[ -n ${HPC_DIR:-} ]]; then
+    echo "run this from a plain login shell, not from inside hpc-shell" >&2
+    exit 1
+fi
+
+for dir in "$root/.hpc" "$root/venv"; do
+    printf 'removing %s... ' "${dir#"$root/"}" >&2
+    if [[ ! -e $dir ]]; then
+        echo "not present" >&2
+        continue
+    fi
+    start=$SECONDS
+    # Store paths are read-only.
+    chmod -R u+w "$dir"
+    rm -rf "$dir"
+    echo "done ($((SECONDS - start))s)" >&2
+done
