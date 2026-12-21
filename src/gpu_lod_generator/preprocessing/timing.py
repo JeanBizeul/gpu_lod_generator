@@ -27,7 +27,7 @@ class GpuTimer:
         self.start = torch.cuda.Event(enable_timing=True)
         self.end = torch.cuda.Event(enable_timing=True)
 
-    def __enter__(self) -> "GpuTimer":
+    def __enter__(self):
         """Record the start event."""
         self.start.record()
 

@@ -47,7 +47,7 @@ class MeshLoader:
         mesh = trimesh.load(path, force="mesh", process=False)
 
         if not isinstance(mesh, trimesh.Trimesh):
-            raise ValueError("Input file is not a valid triangular mesh.")
+            raise TypeError("Input file is not a valid triangular mesh.")
 
         n_vertices_raw = len(mesh.vertices)
         n_faces_raw = len(mesh.faces)

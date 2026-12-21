@@ -200,8 +200,4 @@ def count_candidates(
     Returns:
         Candidate voxel counts, int64 [F].
     """
-    return (
-        (tri_max - tri_min + 1)
-        .to(torch.int64)
-        .prod(dim=1)
-    )
+    return (tri_max - tri_min + 1).to(torch.int64).prod(dim=1)

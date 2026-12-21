@@ -4,8 +4,8 @@ import time
 
 import torch
 
-from .loader import MeshLoader
 from .grid_mesh import GridMesh
+from .loader import MeshLoader
 from .stages import (
     compute_bounding_box,
     compute_grid_params,
@@ -91,9 +91,7 @@ class PreprocessingPipeline:
 
         mesh_data = self.loader.load(path)
 
-        timings["load_clean_cpu"] = (
-            time.perf_counter() - t0
-        ) * 1e3
+        timings["load_clean_cpu"] = (time.perf_counter() - t0) * 1e3
 
         # 2. Transfer to GPU
         with GpuTimer("transfer_h2d", timings):

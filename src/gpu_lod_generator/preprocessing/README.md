@@ -46,16 +46,16 @@ pm = preprocess_mesh("bunny.obj", N=128)  # block and block_tri can be tuned for
 # from preprocessing import PreprocessingPipeline
 # pm = PreprocessingPipeline(N=128, block=256, block_tri=128).run("bunny.obj")
 
-pm.vertices_grid   # float32 [V, 3]  vertices in grid space (GPU)
-pm.faces           # int32   [F, 3]  triangle indices (GPU)
-pm.tri_min         # int32   [F, 3]  voxel bbox of each triangle, inclusive min
-pm.tri_max         # int32   [F, 3]  voxel bbox of each triangle, inclusive max
-pm.n_candidates    # int64   [F]     number of voxels in each triangle's bbox
-pm.load_stats      # dict            cleaning statistics (merged vertices, removed triangles...)
-pm.timings_ms      # dict            GPU time per sub-stage, in ms
-pm.grid_resolution # int     N
-pm.origin          # float32 [3]    (GPU)
-pm.voxel_size      # float
+pm.vertices_grid  # float32 [V, 3]  vertices in grid space (GPU)
+pm.faces  # int32   [F, 3]  triangle indices (GPU)
+pm.tri_min  # int32   [F, 3]  voxel bbox of each triangle, inclusive min
+pm.tri_max  # int32   [F, 3]  voxel bbox of each triangle, inclusive max
+pm.n_candidates  # int64   [F]     number of voxels in each triangle's bbox
+pm.load_stats  # dict            cleaning statistics (merged vertices, removed triangles...)
+pm.timings_ms  # dict            GPU time per sub-stage, in ms
+pm.grid_resolution  # int     N
+pm.origin  # float32 [3]    (GPU)
+pm.voxel_size  # float
 ```
 
 ## What each sub-stage does

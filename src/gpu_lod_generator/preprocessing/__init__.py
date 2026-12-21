@@ -16,15 +16,15 @@ Example:
     >>> pm = preprocess_mesh("bunny.obj", N=128)
 """
 
-from .loader import MeshData, MeshLoader, load_mesh
 from .grid_mesh import GridMesh
+from .loader import MeshData, MeshLoader, load_mesh
 from .pipeline import PreprocessingPipeline, preprocess_mesh
 
 __all__ = [
+    "GridMesh",
     "MeshData",
     "MeshLoader",
-    "load_mesh",
-    "GridMesh",
     "PreprocessingPipeline",
+    "load_mesh",
     "preprocess_mesh",
 ]

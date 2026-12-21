@@ -26,11 +26,16 @@ def run_checks(gm: GridMesh) -> list[tuple[str, bool]]:
     vmin = gm.vertices_grid.min().item()
     vmax = gm.vertices_grid.max().item()
     largest_extent = max(
-        (gm.vertices_grid.max(dim=0).values - gm.vertices_grid.min(dim=0).values).tolist()
+        (
+            gm.vertices_grid.max(dim=0).values - gm.vertices_grid.min(dim=0).values
+        ).tolist()
     )
 
     return [
-        ("vertices lie in [2, N-2] in grid space", vmin >= 2 - eps and vmax <= N - 2 + eps),
+        (
+            "vertices lie in [2, N-2] in grid space",
+            vmin >= 2 - eps and vmax <= N - 2 + eps,
+        ),
         ("largest extent spans N-4 voxels", abs(largest_extent - (N - 4)) < 1e-2),
         ("tri_min <= tri_max everywhere", bool((gm.tri_min <= gm.tri_max).all())),
         (
@@ -55,11 +60,42 @@ def main() -> None:
     show_default=True,
     help="Input mesh file.",
 )
-@click.option("--N", "grid_resolution", type=click.IntRange(min=5), default=128, show_default=True, help="Grid resolution.")
-@click.option("--block", type=int, default=256, show_default=True, help="Vertices per Triton program (power of two).")
-@click.option("--block-tri", type=int, default=128, show_default=True, help="Triangles per Triton program (power of two).")
-@click.option("--warmup", type=click.IntRange(min=0), default=1, show_default=True, help="Runs before measuring (Triton compilation).")
-@click.option("--repeats", type=click.IntRange(min=1), default=5, show_default=True, help="Measured runs (median is reported).")
+@click.option(
+    "--N",
+    "grid_resolution",
+    type=click.IntRange(min=5),
+    default=128,
+    show_default=True,
+    help="Grid resolution.",
+)
+@click.option(
+    "--block",
+    type=int,
+    default=256,
+    show_default=True,
+    help="Vertices per Triton program (power of two).",
+)
+@click.option(
+    "--block-tri",
+    type=int,
+    default=128,
+    show_default=True,
+    help="Triangles per Triton program (power of two).",
+)
+@click.option(
+    "--warmup",
+    type=click.IntRange(min=0),
+    default=1,
+    show_default=True,
+    help="Runs before measuring (Triton compilation).",
+)
+@click.option(
+    "--repeats",
+    type=click.IntRange(min=1),
+    default=5,
+    show_default=True,
+    help="Measured runs (median is reported).",
+)
 def preprocess(
     mesh: Path,
     grid_resolution: int,
@@ -114,7 +150,9 @@ def preprocess(
     click.echo("\nChecks:")
     checks = run_checks(gm)
     for description, passed in checks:
-        status = click.style("OK", fg="green") if passed else click.style("FAIL", fg="red")
+        status = (
+            click.style("OK", fg="green") if passed else click.style("FAIL", fg="red")
+        )
         click.echo(f"  [{status}] {description}")
 
     if not all(passed for _, passed in checks):
