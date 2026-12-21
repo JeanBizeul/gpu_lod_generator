@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+user=${USER:-$(id -un)}
+locals=("/dev/shm/$user/hpc-shell" "/tmp/$user/hpc-shell" ${HPC_LOCAL:+"$HPC_LOCAL"})
+
+if [[ -n ${HPC_LOCAL_DIR:-} ]]; then
+    echo "run this from a plain login shell, not from inside hpc-shell" >&2
+    exit 1
+fi
+
+for dir in "$root/.hpc" "$root/venv" "${locals[@]}"; do
+    printf 'removing %s... ' "${dir#"$root/"}" >&2
+    if [[ ! -e $dir ]]; then
+        echo "not present" >&2
+        continue
+    fi
+    start=$SECONDS
+    find "$dir" -type d ! -perm -u=w -exec chmod u+w {} +
+    rm -rf "$dir"
+    echo "done ($((SECONDS - start))s)" >&2
+done
