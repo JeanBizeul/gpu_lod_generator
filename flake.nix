@@ -59,6 +59,7 @@
           cupy
           pytest
           torch
+          trimesh
           ruff
         ]);
       in {

@@ -11,11 +11,13 @@ requires-python = ">=3.10"
 dependencies = [
   "click",
   "cuda-tile",
-  "cupy-cuda13x",
+  "cupy; sys_platform == 'linux'",
+  "cupy-cuda13x; sys_platform == 'win32'",
   "numpy",
   "torch",
   "triton; sys_platform == 'linux'",
   "triton-windows; sys_platform == 'win32'",
+  "trimesh"
 ]
 
 [project.optional-dependencies]
