@@ -89,9 +89,9 @@ die() {
 step() {
     local message=$1 start=$SECONDS
     shift
-    printf '%s... ' "$message" >&2
+    [[ -t 2 ]] && printf '%s... ' "$message" >&2
     "$@"
-    printf 'done (%ss)\n' "$((SECONDS - start))" >&2
+    printf '\r%s... done (%ss)\n' "$message" "$((SECONDS - start))" >&2
 }
 
 in_chroot() { env -i "${chroot_env[@]}" "$chroot" "$store" "$@"; }
@@ -108,7 +108,6 @@ fetch() {
 
 check_preconditions() {
     [[ -z ${HPC_LOCAL_DIR:-} ]] || die "already inside hpc-shell; start it from a plain login shell"
-    [[ -e $root/.git ]] || die "$root is not a git checkout; clone the repository instead of copying it"
 }
 
 install_chroot() {
