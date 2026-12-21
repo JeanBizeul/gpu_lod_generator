@@ -58,25 +58,36 @@ def main() -> None:
 @click.option("--N", "grid_resolution", type=click.IntRange(min=5), default=128, show_default=True, help="Grid resolution.")
 @click.option("--block", type=int, default=256, show_default=True, help="Vertices per Triton program (power of two).")
 @click.option("--block-tri", type=int, default=128, show_default=True, help="Triangles per Triton program (power of two).")
-@click.option("--warmup", type=click.IntRange(min=0), default=1, show_default=True, help="Runs before measuring (Triton compilation).")
+@click.option(
+    "--device",
+    type=click.Choice(["auto", "cpu", "cuda"]),
+    default="auto",
+    show_default=True,
+    help="Execution device; auto prefers CUDA and falls back to CPU.",
+)
+@click.option("--warmup", type=click.IntRange(min=0), default=1, show_default=True, help="Runs before measured runs.")
 @click.option("--repeats", type=click.IntRange(min=1), default=5, show_default=True, help="Measured runs (median is reported).")
 def preprocess(
     mesh: Path,
     grid_resolution: int,
     block: int,
     block_tri: int,
+    device: str,
     warmup: int,
     repeats: int,
 ) -> None:
-    """Run stage 1 (preprocessing) on a mesh, check it and print a report."""
+    """Preprocess a mesh, check it and print a report."""
     try:
         pipeline = PreprocessingPipeline(
             N=grid_resolution,
             block=block,
             block_tri=block_tri,
+            device=device,
         )
     except ValueError as error:
         raise click.UsageError(str(error)) from error
+    except RuntimeError as error:
+        raise click.ClickException(str(error)) from error
 
     for _ in range(warmup):
         pipeline.run(str(mesh))
@@ -86,6 +97,7 @@ def preprocess(
 
     stats = gm.load_stats
     click.echo(f"Mesh: {mesh}")
+    click.echo(f"  device: {gm.vertices_grid.device}")
     click.echo(
         f"  raw: {stats['vertices_raw']} vertices, {stats['faces_raw']} faces"
         f"  ->  clean: {stats['vertices_final']} vertices, {stats['faces_final']} faces"

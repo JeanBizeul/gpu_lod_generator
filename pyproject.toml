@@ -14,11 +14,13 @@ dependencies = [
   "cupy-cuda13x",
   "numpy",
   "torch",
+  "trimesh",
   "triton; sys_platform == 'linux'",
   "triton-windows; sys_platform == 'win32'",
 ]
 
 [project.optional-dependencies]
+gpu = ["cuda-tile", "cupy-cuda13x"]
 dev = ["pytest", "ruff"]
 
 [project.scripts]
