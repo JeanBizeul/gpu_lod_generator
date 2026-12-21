@@ -56,6 +56,8 @@ vars=(
     XDG_DATA_HOME="$hpc/data"
     XDG_STATE_HOME="$hpc/state"
     TRITON_HOME="$hpc"
+    HPC_ROOT="$root"
+    HPC_DIR="$hpc"
     HPC_DRIVER_DIR="$driver"
     CUPY_CACHE_DIR="$hpc/cache/cupy"
     PYTHONNOUSERSITE=1
@@ -83,8 +85,25 @@ drivers=(/usr/lib64/lib{cuda,nvidia-*}.so* /usr/lib/x86_64-linux-gnu/lib{cuda,nv
 shopt -u nullglob
 ((${#drivers[@]})) && ln -sf "${drivers[@]}" "$driver/"
 
-printf 'cd %q\nhpc_env=$(nix print-dev-env) || exit 1\neval "$hpc_env"\nunset hpc_env\nexport LD_LIBRARY_PATH=$HPC_DRIVER_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}\n' \
-    "$root" >"$hpc/env.sh.$$"
+# Runs inside the chroot; rebuilds the dev shell only when the flake changed.
+cat >"$hpc/env.sh.$$" <<'EOF'
+cd "$HPC_ROOT" || exit 1
+hpc_sums=$(sha256sum flake.nix flake.lock)
+if [[ ! -L $HPC_DIR/devshell || $hpc_sums != "$(cat "$HPC_DIR/devshell.sums" 2>/dev/null)" ]]; then
+    # Plain locked nixpkgs, so it comes from cache.nixos.org.
+    hpc_nom=$(nix build --inputs-from . nixpkgs#nix-output-monitor \
+        --out-link "$HPC_DIR/nom" --print-out-paths) || exit 1
+    # The out-link is a GC root.
+    nix build -vv --log-format internal-json --out-link "$HPC_DIR/devshell" \
+        .#devShells.x86_64-linux.default 2>&1 | "$hpc_nom/bin/nom" --json
+    ((PIPESTATUS[0] == 0)) || exit 1
+    printf '%s\n' "$hpc_sums" >"$HPC_DIR/devshell.sums"
+fi
+hpc_env=$(nix print-dev-env) || exit 1
+eval "$hpc_env"
+unset hpc_sums hpc_nom hpc_env
+export LD_LIBRARY_PATH=$HPC_DRIVER_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
+EOF
 printf 'PS1=%q\nHISTFILE=%q\nsource %q\n' '[hpc \h \W]\$ ' "$hpc/bash_history" "$hpc/env.sh" >"$hpc/bashrc.$$"
 mv "$hpc/env.sh.$$" "$hpc/env.sh"
 mv "$hpc/bashrc.$$" "$hpc/bashrc"
