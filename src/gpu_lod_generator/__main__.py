@@ -219,6 +219,13 @@ def run_simplify_checks(
     help="Voxelization strategy.",
 )
 @click.option(
+    "--backend",
+    type=click.Choice(["triton", "cutile"]),
+    default="triton",
+    show_default=True,
+    help="Tile programming model for stages 2 and 3 (cutile needs CUDA).",
+)
+@click.option(
     "--device",
     type=click.Choice(["auto", "cpu", "cuda"]),
     default="auto",
@@ -230,6 +237,7 @@ def simplify(
     out: Path | None,
     grid_resolution: int,
     method: str,
+    backend: str,
     device: str,
 ) -> None:
     """Simplify a mesh end to end (stages 1-4, method 1) and save it.
@@ -242,8 +250,8 @@ def simplify(
 
     try:
         gm = PreprocessingPipeline(N=grid_resolution, device=device).run(str(mesh))
-        vg = VoxelizationPipeline(method=method).run(gm)  # type: ignore[arg-type]
-        fr = MeshingPipeline().run(vg)
+        vg = VoxelizationPipeline(method=method, backend=backend).run(gm)  # type: ignore[arg-type]
+        fr = MeshingPipeline(backend=backend).run(vg)
         sm = ReconstructionPipeline().run(fr)
     except ValueError as error:
         raise click.UsageError(str(error)) from error
