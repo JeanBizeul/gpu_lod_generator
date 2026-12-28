@@ -74,3 +74,27 @@ TRITON_INTERPRET=1 python -m pytest -q test_voxelization.py
 ```
 This checks behavior but not CUDA compilation or GPU atomic performance; run
 the test on Valar as well to validate the GPU backend.
+
+## Stages 3 and 4: greedy meshing and reconstruction
+
+`gpu_lod_generator.meshing` finds the exposed voxel faces (a 6-neighbor
+stencil, Triton on CUDA) and merges them into axis-aligned rectangles:
+maximal runs along one in-plane axis, then runs with the same extent stacked
+along the other. Every exposed face is covered exactly once; the cover is not
+always the minimal rectangle count, but each step is a data-parallel tensor
+operation. `gpu_lod_generator.reconstruction` triangulates the rectangles
+with outward winding, welds the (integer) corner coordinates exactly and
+returns a world-space mesh.
+
+Method 1 runs end to end with:
+```sh
+python -m gpu_lod_generator simplify --mesh data/icosphere.obj --N 128
+```
+The command prints reduction statistics, per-stage timings and sanity checks
+(exit code 1 on failure), and writes the simplified mesh next to the input.
+On CPU, run it (and the tests `test_method1.py`) under
+`TRITON_INTERPRET=1`; interpreted timings are not meaningful.
+
+Known limitations: rectangle borders can create T-junction vertices (fine
+for LOD rendering, visible to watertightness checkers), and the voxel shell
+keeps its inner surface until a flood-fill step exists.

@@ -5,7 +5,10 @@ from pathlib import Path
 
 import click
 
+from .meshing import FaceRects, MeshingPipeline
 from .preprocessing import GridMesh, PreprocessingPipeline
+from .reconstruction import ReconstructionPipeline, SimplifiedMesh
+from .voxelization import VoxelizationPipeline
 
 # src/gpu_lod_generator/__main__.py -> repository root is two levels up.
 DEFAULT_MESH = Path(__file__).resolve().parents[2] / "data" / "icosphere.obj"
@@ -165,6 +168,111 @@ def preprocess(
         status = (
             click.style("OK", fg="green") if passed else click.style("FAIL", fg="red")
         )
+        click.echo(f"  [{status}] {description}")
+
+    if not all(passed for _, passed in checks):
+        raise click.exceptions.Exit(1)
+
+
+def run_simplify_checks(
+    rects: FaceRects,
+    result: SimplifiedMesh,
+) -> list[tuple[str, bool]]:
+    """Check the invariants of the meshing and reconstruction stages."""
+    n_vertices = result.vertices.shape[0]
+    faces = result.faces
+    return [
+        (
+            "rect areas cover each exposed face exactly once",
+            rects.total_area() == rects.n_exposed_faces,
+        ),
+        ("output mesh is not empty", faces.shape[0] > 0),
+        (
+            "face indices are valid",
+            faces.shape[0] > 0
+            and int(faces.min()) >= 0
+            and int(faces.max()) < n_vertices,
+        ),
+    ]
+
+
+@main.command()
+@click.option(
+    "--mesh",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    default=DEFAULT_MESH,
+    show_default=True,
+    help="Input mesh file.",
+)
+@click.option(
+    "--out",
+    type=click.Path(dir_okay=False, path_type=Path),
+    default=None,
+    help="Output mesh file [default: <mesh stem>_lod<N>.obj].",
+)
+@click.option("--N", "grid_resolution", type=click.IntRange(min=5), default=128, show_default=True, help="Grid resolution.")
+@click.option(
+    "--method",
+    type=click.Choice(["triangle-centric", "voxel-centric"]),
+    default="triangle-centric",
+    show_default=True,
+    help="Voxelization strategy.",
+)
+@click.option(
+    "--device",
+    type=click.Choice(["auto", "cpu", "cuda"]),
+    default="auto",
+    show_default=True,
+    help="Execution device; auto prefers CUDA and falls back to CPU.",
+)
+def simplify(
+    mesh: Path,
+    out: Path | None,
+    grid_resolution: int,
+    method: str,
+    device: str,
+) -> None:
+    """Simplify a mesh end to end (stages 1-4, method 1) and save it.
+
+    Block sizes, warmup and repeats stay on `preprocess` (and a future
+    `bench`); this command runs each stage once with the defaults.
+    """
+    if out is None:
+        out = mesh.with_name(f"{mesh.stem}_lod{grid_resolution}.obj")
+
+    try:
+        gm = PreprocessingPipeline(N=grid_resolution, device=device).run(str(mesh))
+        vg = VoxelizationPipeline(method=method).run(gm)  # type: ignore[arg-type]
+        fr = MeshingPipeline().run(vg)
+        sm = ReconstructionPipeline().run(fr)
+    except ValueError as error:
+        raise click.UsageError(str(error)) from error
+    except (NotImplementedError, RuntimeError) as error:
+        raise click.ClickException(str(error)) from error
+
+    sm.save(out)
+
+    n_faces_in = gm.load_stats["faces_final"]
+    n_faces_out = sm.faces.shape[0]
+    click.echo(f"Mesh: {mesh}")
+    click.echo(f"  device: {gm.vertices_grid.device}, N={grid_resolution}")
+    click.echo(f"  input:  {gm.vertices_grid.shape[0]} vertices, {n_faces_in} faces")
+    click.echo(f"  output: {sm.vertices.shape[0]} vertices, {n_faces_out} faces")
+    click.echo(f"  faces: {n_faces_out / n_faces_in:.2%} of input")
+    click.echo(
+        f"  exposed faces: {fr.n_exposed_faces}, merged into {fr.rects.shape[0]} rects"
+    )
+    click.echo(f"  saved to: {out}")
+
+    click.echo("\nTimings (single run, includes Triton compilation, ms):")
+    timings = {**gm.timings_ms, **vg.timings_ms, **fr.timings_ms, **sm.timings_ms}
+    for name, value in timings.items():
+        click.echo(f"  {name:<16}{value:10.3f}")
+
+    click.echo("\nChecks:")
+    checks = run_simplify_checks(fr, sm)
+    for description, passed in checks:
+        status = click.style("OK", fg="green") if passed else click.style("FAIL", fg="red")
         click.echo(f"  [{status}] {description}")
 
     if not all(passed for _, passed in checks):
