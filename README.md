@@ -95,6 +95,19 @@ The command prints reduction statistics, per-stage timings and sanity checks
 On CPU, run it (and the tests `test_method1.py`) under
 `TRITON_INTERPRET=1`; interpreted timings are not meaningful.
 
+### Reference models
+
+`scripts/fetch_models.py` downloads scanned models from the Stanford 3D
+Scanning Repository into `data/` (bunny, armadillo, dragon, happy, lucy;
+`--list` shows sizes, Lucy is a 323 MB download with 28M triangles):
+```sh
+python scripts/fetch_models.py bunny lucy
+python -m pytest -q test_models.py   # CUDA; skips models not fetched
+```
+The registry has a `sha256` slot per model; pin the digests after a first
+trusted download. Fetch from the login node on Valar (compute nodes are
+offline).
+
 Known limitations: rectangle borders can create T-junction vertices (fine
 for LOD rendering, visible to watertightness checkers), and the voxel shell
 keeps its inner surface until a flood-fill step exists.
