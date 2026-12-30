@@ -29,3 +29,6 @@ gpu-lod-generator = "gpu_lod_generator.__main__:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
