@@ -21,8 +21,8 @@ def vector_add(
 
 def test():
     n = 4096
-    a = torch.rand(n, device="cuda")
-    b = torch.rand(n, device="cuda")
+    a = torch.rand(n, device="cpu")
+    b = torch.rand(n, device="cpu")
     c = torch.empty_like(a)
 
     vector_add[(triton.cdiv(n, 256),)](a, b, c, n, 256)  # pyright: ignore[reportArgumentType]

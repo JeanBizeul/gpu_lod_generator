@@ -1,7 +1,7 @@
 """Host-side wrappers: allocate outputs and launch one stage each.
 
-Each function maps to one step of the preprocessing pipeline. The device code
-lives in ``kernels/``; the orchestration lives in ``preprocessor.py``.
+Each function maps to one step of the preprocessing pipeline. GPU device code
+lives in ``kernels/``; CPU inputs use equivalent PyTorch operations.
 """
 
 import torch
@@ -23,12 +23,15 @@ def compute_bounding_box(
     """Compute the global bounding box with a two-pass reduction.
 
     Args:
-        vertices: Vertices, float32 [V, 3], on GPU.
+        vertices: Vertices, float32 [V, 3].
         block: Vertices per Triton program (power of two).
 
     Returns:
-        ``(bmin, bmax)``, both float32 [3] on GPU.
+        ``(bmin, bmax)``, both float32 [3] on the input device.
     """
+    if vertices.device.type == "cpu":
+        return vertices.amin(dim=0), vertices.amax(dim=0)
+
     V = vertices.shape[0]
 
     num_blocks = triton.cdiv(V, block)
@@ -88,6 +91,11 @@ def compute_grid_params(
     Returns:
         ``(origin, voxel_size)``: float32 [3] and a float32 scalar tensor.
     """
+    if bmin.device.type == "cpu":
+        voxel_size = (bmax - bmin).amax() / (N - 4)
+        origin = bmin - 2.0 * voxel_size
+        return origin, voxel_size
+
     origin = torch.empty(
         (3,),
         dtype=torch.float32,
@@ -128,6 +136,9 @@ def normalize_vertices(
     Returns:
         Vertices in grid space, float32 [V, 3].
     """
+    if vertices.device.type == "cpu":
+        return (vertices - origin) / voxel_size
+
     V = vertices.shape[0]
 
     vertices_grid = torch.empty_like(vertices)
@@ -161,6 +172,12 @@ def compute_triangle_bboxes(
     Returns:
         ``(tri_min, tri_max)``, both int32 [F, 3].
     """
+    if faces.device.type == "cpu":
+        triangles = vertices_grid[faces.to(torch.int64)]
+        tri_min = (torch.ceil(triangles.amin(dim=1)) - 1).to(torch.int32)
+        tri_max = torch.floor(triangles.amax(dim=1)).to(torch.int32)
+        return tri_min.clamp_(0, N - 1), tri_max.clamp_(0, N - 1)
+
     F = faces.shape[0]
 
     tri_min = torch.empty(

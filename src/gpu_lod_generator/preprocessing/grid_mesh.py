@@ -7,13 +7,14 @@ import torch
 
 @dataclass
 class GridMesh:
-    """Mesh placed in the voxel grid (output of preprocessing). Tensors are on GPU.
+    """Mesh placed in the voxel grid (output of preprocessing).
 
     Grid convention:
         Voxel ``(i, j, k)`` is the cube ``[i, i+1]^3`` in grid space.
         The mesh occupies [2, N-2] on its largest axis, so voxels 0 and N-1
         are guaranteed empty.
         World position: ``world = grid * voxel_size + origin``.
+        Tensors reside on the device selected for preprocessing.
 
     Attributes:
         vertices_grid: Vertices in grid space, float32 [V, 3].

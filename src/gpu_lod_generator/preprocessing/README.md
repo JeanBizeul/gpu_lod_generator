@@ -27,7 +27,7 @@ preprocessing/
 ├── stages.py           one host function per stage (allocates outputs, launches the kernel)
 ├── pipeline.py         PreprocessingPipeline: chains the stages, measures timings
 ├── grid_mesh.py        GridMesh: the output (mesh in grid space), interface for the next stages
-└── timing.py           GpuTimer (CUDA events)
+└── timing.py           DeviceTimer (CUDA events or wall clock)
 
 ├── main.py             runs the pipeline on a mesh, checks the result, prints a report
 └── data/               test meshes (icosphere.obj, dirty_cube.obj)
