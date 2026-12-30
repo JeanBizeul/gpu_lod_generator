@@ -1,6 +1,10 @@
+import os
 import torch
 import triton
 import triton.language as tl
+
+
+DEVICE = "cpu" if os.environ.get("TRITON_INTERPRET") == "1" else "cuda"
 
 
 @triton.jit
@@ -21,8 +25,8 @@ def vector_add(
 
 def test():
     n = 4096
-    a = torch.rand(n, device="cpu")
-    b = torch.rand(n, device="cpu")
+    a = torch.rand(n, device=DEVICE)
+    b = torch.rand(n, device=DEVICE)
     c = torch.empty_like(a)
 
     vector_add[(triton.cdiv(n, 256),)](a, b, c, n, 256)  # pyright: ignore[reportArgumentType]
