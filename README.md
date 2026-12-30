@@ -111,3 +111,10 @@ offline).
 Known limitations: rectangle borders can create T-junction vertices (fine
 for LOD rendering, visible to watertightness checkers), and the voxel shell
 keeps its inner surface until a flood-fill step exists.
+
+## cuTile backend
+
+`--backend cutile` selects cuTile translations of the voxelization and
+exposed-face kernels (CUDA only, no interpreter). See
+`docs/cutile-translation.md` for the construct mapping and the validation
+steps to run on Valar.

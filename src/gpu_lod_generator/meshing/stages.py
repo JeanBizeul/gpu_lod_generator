@@ -37,6 +37,50 @@ def compute_exposed_faces(occupancy: torch.Tensor, block: int) -> torch.Tensor:
     return exposed != 0
 
 
+def compute_exposed_faces_cutile(
+    occupancy: torch.Tensor,
+    block: int,
+) -> torch.Tensor:
+    """cuTile version of :func:`compute_exposed_faces`.
+
+    The direction is a compile-time constant of the cuTile kernel, so this
+    launches once per direction instead of using a 2D grid.
+    """
+    import cuda.tile as ct
+
+    from .kernels.exposed_faces_cutile import (
+        exposed_faces_kernel as cutile_kernel,
+    )
+
+    if occupancy.dtype != torch.bool:
+        raise ValueError("occupancy must have dtype torch.bool.")
+    if block <= 0 or block & (block - 1):
+        raise ValueError("block must be a positive power of two.")
+    if occupancy.device.type != "cuda":
+        raise RuntimeError("The cuTile backend requires a CUDA device.")
+
+    N = occupancy.shape[0]
+    occupancy_u8 = occupancy.to(torch.uint8).contiguous()
+    exposed = torch.empty(
+        (6, N * N * N),
+        dtype=torch.uint8,
+        device=occupancy.device,
+    )
+
+    for direction in range(6):
+        axis, sign, _, _ = direction_axes(direction)
+        offset = [0, 0, 0]
+        offset[axis] = sign
+        ct.launch(
+            torch.cuda.current_stream(),
+            (ct.cdiv(N * N * N, block), 1, 1),
+            cutile_kernel,
+            (occupancy_u8, exposed[direction], N, *offset, block),
+        )
+
+    return (exposed != 0).reshape(6, N, N, N)
+
+
 def _exposed_faces_torch(occupancy: torch.Tensor) -> torch.Tensor:
     """PyTorch fallback of :func:`compute_exposed_faces` (same convention)."""
     exposed = torch.zeros(

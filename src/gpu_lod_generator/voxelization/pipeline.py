@@ -4,7 +4,11 @@ import torch
 
 from ..preprocessing.grid_mesh import GridMesh
 from ..preprocessing.timing import DeviceTimer
-from .stages import voxelize_triangle_centric, voxelize_voxel_centric
+from .stages import (
+    voxelize_triangle_centric,
+    voxelize_triangle_centric_cutile,
+    voxelize_voxel_centric,
+)
 from .voxel_grid import VoxelGrid, VoxelizationMethod
 
 
@@ -20,6 +24,7 @@ class VoxelizationPipeline:
         method: VoxelizationMethod = "triangle-centric",
         block_tri: int = 128,
         block_voxel: int = 128,
+        backend: str = "triton",
     ):
         """Create a voxelizer.
 
@@ -27,20 +32,24 @@ class VoxelizationPipeline:
             method: Traversal strategy to use.
             block_tri: Candidate triangles per voxel-centric program.
             block_voxel: Candidate voxels per triangle-centric program.
+            backend: Tile programming model, ``"triton"`` or ``"cutile"``.
 
         Raises:
-            ValueError: If the strategy or a block size is invalid.
+            ValueError: If the strategy, backend or a block size is invalid.
         """
         if method not in {"triangle-centric", "voxel-centric"}:
             raise ValueError(
                 "method must be 'triangle-centric' or 'voxel-centric'."
             )
+        if backend not in {"triton", "cutile"}:
+            raise ValueError("backend must be 'triton' or 'cutile'.")
         self._check_block_size("block_tri", block_tri)
         self._check_block_size("block_voxel", block_voxel)
 
         self.method = method
         self.block_tri = block_tri
         self.block_voxel = block_voxel
+        self.backend = backend
 
     @staticmethod
     def _check_block_size(name: str, value: int) -> None:
@@ -76,7 +85,12 @@ class VoxelizationPipeline:
                     dtype=torch.int32,
                     device=grid_mesh.vertices_grid.device,
                 )
-                voxelize_triangle_centric(
+                voxelize = (
+                    voxelize_triangle_centric
+                    if self.backend == "triton"
+                    else voxelize_triangle_centric_cutile
+                )
+                voxelize(
                     grid_mesh,
                     occupancy_flags,
                     block_candidates=self.block_voxel,
